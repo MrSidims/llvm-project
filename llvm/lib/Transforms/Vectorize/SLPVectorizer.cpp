@@ -22545,13 +22545,10 @@ BoUpSLP::isGatherShuffledSingleRegisterEntry(
         VToTEs = SavedVToTEs;
         ++Idx;
       }
-      // No non-empty intersection found - need to add a second set of possible
+      // No non-empty intersection found - need to add another set of possible
       // source vectors.
       if (Idx == UsedTEs.size()) {
-        // If the number of input vectors is greater than 2 - not a permutation,
-        // fallback to the regular gather.
-        // TODO: support multiple reshuffled nodes.
-        if (UsedTEs.size() == 2)
+        if (ForOrder && UsedTEs.size() == 2)
           continue;
         UsedTEs.push_back(SavedVToTEs);
         Idx = UsedTEs.size() - 1;
@@ -22607,7 +22604,6 @@ BoUpSLP::isGatherShuffledSingleRegisterEntry(
     VF = FirstEntries.front()->getVectorFactor();
   } else {
     // Try to find nodes with the same vector factor.
-    assert(UsedTEs.size() == 2 && "Expected at max 2 permuted entries.");
     // Keep the order of tree nodes to avoid non-determinism.
     DenseMap<int, const TreeEntry *> VFToTE;
     for (const TreeEntry *TE : UsedTEs.front()) {
@@ -22621,8 +22617,8 @@ BoUpSLP::isGatherShuffledSingleRegisterEntry(
       VFToTE.try_emplace(VF, TE);
     }
     // Same, keep the order to avoid non-determinism.
-    SmallVector<const TreeEntry *> SecondEntries(UsedTEs.back().begin(),
-                                                 UsedTEs.back().end());
+    SmallVector<const TreeEntry *> SecondEntries(UsedTEs[1].begin(),
+                                                 UsedTEs[1].end());
     sort(SecondEntries, [](const TreeEntry *TE1, const TreeEntry *TE2) {
       return TE1->Idx < TE2->Idx;
     });
@@ -22648,6 +22644,19 @@ BoUpSLP::isGatherShuffledSingleRegisterEntry(
     } else {
       VF = Entries.front()->getVectorFactor();
     }
+    for (const SmallPtrSet<const TreeEntry *, 4> &Set :
+         drop_begin(UsedTEs, 2)) {
+      SmallVector<const TreeEntry *> SetEntries(Set.begin(), Set.end());
+      sort(SetEntries, [](const TreeEntry *TE1, const TreeEntry *TE2) {
+        return TE1->Idx < TE2->Idx;
+      });
+      const auto *It = find_if(SetEntries, [&](const TreeEntry *E) {
+        return E->getVectorFactor() == VF;
+      });
+      Entries.push_back(It == SetEntries.end() ? SetEntries.front() : *It);
+    }
+    for (const TreeEntry *E : drop_begin(Entries, 2))
+      VF = std::max(VF, E->getVectorFactor());
     SmallVector<SmallPtrSet<Value *, 8>> ValuesToEntries;
     for (const TreeEntry *E : Entries)
       ValuesToEntries.emplace_back().insert(E->Scalars.begin(),
@@ -22746,24 +22755,27 @@ BoUpSLP::isGatherShuffledSingleRegisterEntry(
   for (unsigned I = 0, Sz = Entries.size(); I < Sz; ++I) {
     if (!UsedIdxs.test(I))
       continue;
-    // Fix the entry number for the given scalar. If it is the first entry, set
-    // Pair.first to 0, otherwise to 1 (currently select at max 2 nodes).
-    // These indices are used when calculating final shuffle mask as the vector
-    // offset.
+    // Fix the entry number for the given scalar. These indices are used when
+    // calculating final shuffle mask as the vector offset.
     for (std::pair<unsigned, int> &Pair : EntryLanes)
       if (Pair.first == I)
         Pair.first = TempEntries.size();
     TempEntries.push_back(Entries[I]);
   }
   Entries.swap(TempEntries);
+  if (UsedTEs.size() > 2) {
+    VF = 0;
+    for (const TreeEntry *E : Entries)
+      VF = std::max(VF, E->getVectorFactor());
+  }
   if (EntryLanes.size() == Entries.size() &&
       !VL.equals(ArrayRef(TE->Scalars)
                      .slice(MaskBase, getNumElems(TE->Scalars.size(), SliceSize,
                                                   Part)))) {
-    // We may have here 1 or 2 entries only. If the number of scalars is equal
-    // to the number of entries, no need to do the analysis, it is not very
-    // profitable. Since VL is not the same as TE->Scalars, it means we already
-    // have some shuffles before. Cut off not profitable case.
+    // If the number of scalars is equal to the number of entries, no need to
+    // do the analysis, it is not very profitable. Since VL is not the same as
+    // TE->Scalars, it means we already have some shuffles before. Cut off not
+    // profitable case.
     Entries.clear();
     return std::nullopt;
   }
@@ -22829,7 +22841,7 @@ BoUpSLP::isGatherShuffledSingleRegisterEntry(
     if (NewVF < VF) {
       for (int &Idx : make_filter_range(
                SubMask, [](int Idx) { return Idx != PoisonMaskElem; }))
-        Idx = (Idx % VF) - Offset + (Idx >= static_cast<int>(VF) ? NewVF : 0);
+        Idx = (Idx % VF) - Offset + (Idx / VF) * NewVF;
     } else {
       NewVF = VF;
     }
@@ -22846,61 +22858,94 @@ BoUpSLP::isGatherShuffledSingleRegisterEntry(
           ShuffleVectorInst::isDeInterleaveMaskOfFactor(
               Mask, Entries.front()->getInterleaveFactor()))
         return TTI::TCC_Free;
-      return getShuffleCost(TTI,
-                            Entries.size() > 1 ? TTI::SK_PermuteTwoSrc
-                                               : TTI::SK_PermuteSingleSrc,
-                            VecTy, CostKind, Mask);
-    };
-    InstructionCost ShuffleCost = GetShuffleCost(SubMask, Entries, VecTy);
-    InstructionCost FirstShuffleCost = 0;
-    SmallVector<int> FirstMask(SubMask.begin(), SubMask.end());
-    if (Entries.size() == 1 || !Entries[0]->isGather()) {
-      FirstShuffleCost = ShuffleCost;
-    } else {
-      // Transform mask to include only first entry.
-      APInt DemandedElts = APInt::getAllOnes(SubMask.size());
-      bool IsIdentity = true;
-      for (auto [I, Idx] : enumerate(FirstMask)) {
-        if (Idx >= static_cast<int>(NewVF)) {
-          Idx = PoisonMaskElem;
-        } else {
-          DemandedElts.clearBit(I);
-          if (Idx != PoisonMaskElem)
-            IsIdentity &= static_cast<int>(I) == Idx;
-        }
-      }
-      if (!IsIdentity)
-        FirstShuffleCost = GetShuffleCost(FirstMask, Entries.front(), VecTy);
-      FirstShuffleCost +=
-          getScalarizationOverhead(*TTI, Opts.slp_revec, VL.front()->getType(),
-                                   MaskVecTy, DemandedElts, /*Insert=*/true,
-                                   /*Extract=*/false, CostKind);
-    }
-    InstructionCost SecondShuffleCost = 0;
-    SmallVector<int> SecondMask(SubMask.begin(), SubMask.end());
-    if (Entries.size() == 1 || !Entries[1]->isGather()) {
-      SecondShuffleCost = ShuffleCost;
-    } else {
-      // Transform mask to include only first entry.
-      APInt DemandedElts = APInt::getAllOnes(SubMask.size());
-      bool IsIdentity = true;
-      for (auto [I, Idx] : enumerate(SecondMask)) {
-        if (Idx < static_cast<int>(NewVF) && Idx >= 0) {
-          Idx = PoisonMaskElem;
-        } else {
-          DemandedElts.clearBit(I);
-          if (Idx != PoisonMaskElem) {
-            Idx -= NewVF;
-            IsIdentity &= static_cast<int>(I) == Idx;
+      if (Entries.size() <= 2)
+        return getShuffleCost(TTI,
+                              Entries.size() > 1 ? TTI::SK_PermuteTwoSrc
+                                                 : TTI::SK_PermuteSingleSrc,
+                              VecTy, CostKind, Mask);
+      const unsigned EntryVF = cast<FixedVectorType>(VecTy)->getNumElements();
+      const unsigned Sz = Mask.size();
+      InstructionCost Cost = 0;
+      for (unsigned K = 0, NumEntries = Entries.size(); K < NumEntries;
+           K += 2) {
+        const bool IsPair = K + 1 < NumEntries;
+        const unsigned BlendVF = IsPair ? Sz : std::max(Sz, EntryVF);
+        SmallVector<int> PairMask(Sz, PoisonMaskElem);
+        SmallVector<int> BlendMask(Sz, PoisonMaskElem);
+        for (auto [I, Idx] : enumerate(Mask)) {
+          if (Idx == PoisonMaskElem)
+            continue;
+          const unsigned Pos = Idx / EntryVF;
+          if (Pos < K) {
+            BlendMask[I] = I;
+          } else if (Pos == K || (IsPair && Pos == K + 1)) {
+            PairMask[I] = Idx - K * EntryVF;
+            BlendMask[I] =
+                (IsPair ? static_cast<int>(I) : PairMask[I]) + BlendVF;
           }
         }
+        if (IsPair)
+          Cost += getShuffleCost(TTI, TTI::SK_PermuteTwoSrc, VecTy, CostKind,
+                                 PairMask);
+        if (K > 0)
+          Cost += getShuffleCost(TTI, TTI::SK_PermuteTwoSrc,
+                                 cast<VectorType>(getWidenedType(
+                                     VecTy->getElementType(), BlendVF)),
+                                 CostKind, BlendMask);
       }
+      return Cost;
+    };
+    auto GetKeptCost = [&](const SmallBitVector &Kept) {
+      SmallVector<const TreeEntry *> KeptEntries;
+      SmallVector<unsigned> KeptPos(Entries.size());
+      for (unsigned K : Kept.set_bits()) {
+        KeptPos[K] = KeptEntries.size();
+        KeptEntries.push_back(Entries[K]);
+      }
+      SmallVector<int> KeptMask(SubMask.begin(), SubMask.end());
+      APInt DemandedElts = APInt::getZero(SubMask.size());
+      bool IsIdentity = KeptEntries.size() == 1;
+      for (auto [I, Idx] : enumerate(KeptMask)) {
+        if (Idx == PoisonMaskElem)
+          continue;
+        if (!Kept.test(Idx / NewVF)) {
+          Idx = PoisonMaskElem;
+          DemandedElts.setBit(I);
+          continue;
+        }
+        Idx = KeptPos[Idx / NewVF] * NewVF + Idx % NewVF;
+        IsIdentity &= static_cast<int>(I) == Idx;
+      }
+      InstructionCost Cost = 0;
       if (!IsIdentity)
-        SecondShuffleCost = GetShuffleCost(SecondMask, Entries[1], VecTy);
-      SecondShuffleCost +=
-          getScalarizationOverhead(*TTI, Opts.slp_revec, VL.front()->getType(),
-                                   MaskVecTy, DemandedElts, /*Insert=*/true,
-                                   /*Extract=*/false, CostKind);
+        Cost = GetShuffleCost(KeptMask, KeptEntries, VecTy);
+      return Cost + getScalarizationOverhead(*TTI, Opts.slp_revec,
+                                             VL.front()->getType(), MaskVecTy,
+                                             DemandedElts, /*Insert=*/true,
+                                             /*Extract=*/false, CostKind);
+    };
+    InstructionCost ShuffleCost = GetShuffleCost(SubMask, Entries, VecTy);
+    SmallBitVector Kept(Entries.size(), true);
+    // Drop the entries one by one while it is profitable. A single kept entry
+    // must be a gather node.
+    while (Kept.count() > 1) {
+      std::optional<unsigned> BestDrop;
+      for (unsigned K : reverse(seq<unsigned>(Entries.size()))) {
+        if (!Kept.test(K))
+          continue;
+        Kept.reset(K);
+        if (Kept.count() > 1 || Entries[Kept.find_first()]->isGather()) {
+          InstructionCost Cost = GetKeptCost(Kept);
+          if (Cost < ShuffleCost) {
+            ShuffleCost = Cost;
+            BestDrop = K;
+          }
+        }
+        Kept.set(K);
+      }
+      if (!BestDrop)
+        break;
+      Kept.reset(*BestDrop);
     }
     APInt DemandedElts = APInt::getAllOnes(SubMask.size());
     for (auto [I, Idx] : enumerate(SubMask))
@@ -22910,29 +22955,25 @@ BoUpSLP::isGatherShuffledSingleRegisterEntry(
         getScalarizationOverhead(*TTI, Opts.slp_revec, VL.front()->getType(),
                                  MaskVecTy, DemandedElts, /*Insert=*/true,
                                  /*Extract=*/false, CostKind);
-    const TreeEntry *BestEntry = nullptr;
-    auto MaskSlice = MutableArrayRef(Mask).slice(MaskBase, VL.size());
-    if (FirstShuffleCost < ShuffleCost) {
-      for (int &Idx : MaskSlice)
-        if (Idx >= static_cast<int>(VF))
-          Idx = PoisonMaskElem;
-      BestEntry = Entries.front();
-      ShuffleCost = FirstShuffleCost;
-    }
-    if (SecondShuffleCost < ShuffleCost) {
-      for (int &Idx : MaskSlice) {
-        if (Idx < static_cast<int>(VF))
-          Idx = PoisonMaskElem;
-        else
-          Idx -= VF;
-      }
-      BestEntry = Entries[1];
-      ShuffleCost = SecondShuffleCost;
-    }
     if (BuildVectorCost >= ShuffleCost) {
-      if (BestEntry) {
-        Entries.clear();
-        Entries.push_back(BestEntry);
+      if (!Kept.all()) {
+        SmallVector<const TreeEntry *> KeptEntries;
+        SmallVector<unsigned> KeptPos(Entries.size());
+        unsigned KeptVF = 0;
+        for (unsigned K : Kept.set_bits()) {
+          KeptPos[K] = KeptEntries.size();
+          KeptEntries.push_back(Entries[K]);
+          KeptVF = std::max(KeptVF, Entries[K]->getVectorFactor());
+        }
+        for (int &Idx : MutableArrayRef(Mask).slice(MaskBase, VL.size())) {
+          if (Idx == PoisonMaskElem)
+            continue;
+          if (Kept.test(Idx / VF))
+            Idx = KeptPos[Idx / VF] * KeptVF + Idx % VF;
+          else
+            Idx = PoisonMaskElem;
+        }
+        Entries.swap(KeptEntries);
       }
       return Entries.size() > 1 ? TargetTransformInfo::SK_PermuteTwoSrc
                                 : TargetTransformInfo::SK_PermuteSingleSrc;
@@ -24721,8 +24762,6 @@ ResTy BoUpSLP::processBuildVector(const TreeEntry *E, Type *ScalarTy,
                  "No shuffles with empty entries list expected.");
           continue;
         }
-        assert((TEs.size() == 1 || TEs.size() == 2) &&
-               "Expected shuffle of 1 or 2 entries.");
         unsigned Limit = getNumElems(Mask.size(), SliceSize, I);
         auto SubMask = ArrayRef(Mask).slice(I * SliceSize, Limit);
         VecMask.assign(VecMask.size(), PoisonMaskElem);
@@ -24737,13 +24776,44 @@ ResTy BoUpSLP::processBuildVector(const TreeEntry *E, Type *ScalarTy,
                               SliceSize, IsNotPoisonedVec);
           ShuffleBuilder.add(*TEs.front(), VecMask);
           IsNonPoisoned &= IsNotPoisonedVec;
-        } else {
+        } else if (TEs.size() == 2) {
           IsUsedInExpr = false;
           ShuffleBuilder.add(*TEs.front(), *TEs.back(), VecMask);
           if (TEs.front()->VectorizedValue && TEs.back()->VectorizedValue)
             IsNonPoisoned &=
                 isGuaranteedNotToBePoison(TEs.front()->VectorizedValue, AC) &&
                 isGuaranteedNotToBePoison(TEs.back()->VectorizedValue, AC);
+        } else {
+          IsUsedInExpr = false;
+          unsigned EntriesVF = 0;
+          for (const TreeEntry *TE : TEs)
+            EntriesVF = std::max(EntriesVF, TE->getVectorFactor());
+          for (unsigned K = 0, Sz = TEs.size(); K < Sz; K += 2) {
+            const bool IsPair = K + 1 < Sz;
+            const unsigned PairVF =
+                IsPair ? std::max(TEs[K]->getVectorFactor(),
+                                  TEs[K + 1]->getVectorFactor())
+                       : 0;
+            SmallVector<int> PairMask(VecMask.size(), PoisonMaskElem);
+            for (auto [Idx, MIdx] : enumerate(VecMask)) {
+              if (MIdx == PoisonMaskElem)
+                continue;
+              const unsigned Pos = MIdx / EntriesVF;
+              if (Pos == K)
+                PairMask[Idx] = MIdx % EntriesVF;
+              else if (IsPair && Pos == K + 1)
+                PairMask[Idx] = MIdx % EntriesVF + PairVF;
+            }
+            if (IsPair)
+              ShuffleBuilder.add(*TEs[K], *TEs[K + 1], PairMask);
+            else
+              ShuffleBuilder.add(*TEs[K], PairMask);
+          }
+          if (all_of(TEs,
+                     [](const TreeEntry *TE) { return TE->VectorizedValue; }))
+            IsNonPoisoned &= all_of(TEs, [&](const TreeEntry *TE) {
+              return isGuaranteedNotToBePoison(TE->VectorizedValue, AC);
+            });
         }
       }
     }
