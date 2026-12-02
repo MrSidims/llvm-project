@@ -132,7 +132,7 @@ void IDFCalculatorBase<NodeTy, IsPostDom>::calculate(
     SmallVectorImpl<NodeTy *> &IDFBlocks) {
   // Use a priority queue keyed on dominator tree level so that inserted nodes
   // are handled from the bottom of the dominator tree upwards. We also augment
-  // the level with a DFS number to ensure that the blocks are ordered in a
+  // the level with a block number to ensure that the blocks are ordered in a
   // deterministic way.
   using DomTreeNodePair =
       std::pair<DomTreeNodeBase<NodeTy> *, std::pair<unsigned, unsigned>>;
@@ -142,13 +142,17 @@ void IDFCalculatorBase<NodeTy, IsPostDom>::calculate(
 
   IDFPriorityQueue PQ;
 
-  DT.updateDFSNumbers();
+  if (DefBlocks->empty())
+    return;
 
-  // The DFS in-numbers are unique and dense in [0, number of nodes), with the
-  // root's DFS out-number being the number of nodes. Use them to index the
-  // visited sets.
-  const DomTreeNodeBase<NodeTy> *RootNode = DT.getRootNode();
-  unsigned NumNodes = RootNode ? RootNode->getDFSNumOut() : 0;
+  // Block numbers are unique and below the maximum number of the parent. Use
+  // them to index the visited sets.
+  using NodeTrait = DomTreeNodeTraits<NodeTy>;
+  unsigned NumNodes = GraphTraits<typename NodeTrait::ParentPtr>::getMaxNumber(
+      NodeTrait::getParent(*DefBlocks->begin()));
+  auto Number = [](DomTreeNodeBase<NodeTy> *N) {
+    return GraphTraits<const NodeTy *>::getNumber(N->getBlock());
+  };
 
   SmallVector<DomTreeNodeBase<NodeTy> *, 32> Worklist;
   SmallVector<bool, 32> VisitedPQ(NumNodes, false);
@@ -156,8 +160,8 @@ void IDFCalculatorBase<NodeTy, IsPostDom>::calculate(
 
   for (NodeTy *BB : *DefBlocks)
     if (DomTreeNodeBase<NodeTy> *Node = DT.getNode(BB)) {
-      PQ.push({Node, std::make_pair(Node->getLevel(), Node->getDFSNumIn())});
-      VisitedWorklist[Node->getDFSNumIn()] = true;
+      PQ.push({Node, std::make_pair(Node->getLevel(), Number(Node))});
+      VisitedWorklist[Number(Node)] = true;
     }
 
   while (!PQ.empty()) {
@@ -186,7 +190,7 @@ void IDFCalculatorBase<NodeTy, IsPostDom>::calculate(
         if (SuccLevel > RootLevel)
           return;
 
-        if (std::exchange(VisitedPQ[SuccNode->getDFSNumIn()], true))
+        if (std::exchange(VisitedPQ[Number(SuccNode)], true))
           return;
 
         NodeTy *SuccBB = SuccNode->getBlock();
@@ -195,15 +199,15 @@ void IDFCalculatorBase<NodeTy, IsPostDom>::calculate(
 
         IDFBlocks.emplace_back(SuccBB);
         if (!DefBlocks->count(SuccBB))
-          PQ.push(std::make_pair(
-              SuccNode, std::make_pair(SuccLevel, SuccNode->getDFSNumIn())));
+          PQ.push(std::make_pair(SuccNode,
+                                 std::make_pair(SuccLevel, Number(SuccNode))));
       };
 
       for (auto *Succ : ChildrenGetter.get(BB))
         DoWork(Succ);
 
       for (auto DomChild : *Node) {
-        if (!std::exchange(VisitedWorklist[DomChild->getDFSNumIn()], true))
+        if (!std::exchange(VisitedWorklist[Number(DomChild)], true))
           Worklist.push_back(DomChild);
       }
     }
