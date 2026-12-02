@@ -22834,7 +22834,23 @@ BoUpSLP::isGatherShuffledSingleRegisterEntry(
     for (const TreeEntry *E : Entries)
       VF = std::max(VF, E->getVectorFactor());
   }
-  if (EntryLanes.size() == Entries.size() &&
+  // A gathered scalar of a vectorized entry is moved out of the entry vector
+  // with a shuffle anyway, so the lanes of such entries are always taken.
+  SmallBitVector MovedEntries(Entries.size(), !ForOrder);
+  if (!ForOrder) {
+    const bool IsDemoted = Candidate.MinBWs.contains(TE) ||
+                           isa<VectorType>(VL.front()->getType());
+    for (const std::pair<unsigned, int> &Pair : EntryLanes) {
+      Value *V = VL[Pair.second];
+      if (IsDemoted || !isa<Instruction>(V) ||
+          none_of(getTreeEntries(V), [&](const TreeEntry *E) {
+            return !Shared.TransformedToGatherNodes.contains(E) &&
+                   !Shared.DeletedNodes.contains(E);
+          }))
+        MovedEntries.reset(Pair.first);
+    }
+  }
+  if (MovedEntries.none() && EntryLanes.size() == Entries.size() &&
       !VL.equals(ArrayRef(TE->Scalars)
                      .slice(MaskBase, getNumElems(TE->Scalars.size(), SliceSize,
                                                   Part)))) {
@@ -22873,7 +22889,8 @@ BoUpSLP::isGatherShuffledSingleRegisterEntry(
       break;
     }
   } else if (!isa<VectorType>(VL.front()->getType()) &&
-             (EntryLanes.size() > Entries.size() || VL.size() <= 2)) {
+             (EntryLanes.size() > Entries.size() || VL.size() <= 2 ||
+              MovedEntries.any())) {
     // Do the cost estimation if shuffle beneficial than buildvector.
     SmallVector<int> SubMask(std::next(Mask.begin(), MaskBase),
                              std::next(Mask.begin(), MaskBase + VL.size()));
@@ -22993,14 +23010,16 @@ BoUpSLP::isGatherShuffledSingleRegisterEntry(
     InstructionCost ShuffleCost = GetShuffleCost(SubMask, Entries, VecTy);
     SmallBitVector Kept(Entries.size(), true);
     // Drop the entries one by one while it is profitable. A single kept entry
-    // must be a gather node.
+    // must be a gather node or a vectorized entry with moved lanes. The entries
+    // with moved lanes are never dropped.
     while (Kept.count() > 1) {
       std::optional<unsigned> BestDrop;
       for (unsigned K : reverse(seq<unsigned>(Entries.size()))) {
-        if (!Kept.test(K))
+        if (!Kept.test(K) || MovedEntries.test(K))
           continue;
         Kept.reset(K);
-        if (Kept.count() > 1 || Entries[Kept.find_first()]->isGather()) {
+        if (Kept.count() > 1 || Entries[Kept.find_first()]->isGather() ||
+            MovedEntries.test(Kept.find_first())) {
           InstructionCost Cost = GetKeptCost(Kept);
           if (Cost < ShuffleCost) {
             ShuffleCost = Cost;
@@ -23021,7 +23040,7 @@ BoUpSLP::isGatherShuffledSingleRegisterEntry(
         getScalarizationOverhead(*TTI, Opts.slp_revec, VL.front()->getType(),
                                  MaskVecTy, DemandedElts, /*Insert=*/true,
                                  /*Extract=*/false, CostKind);
-    if (BuildVectorCost >= ShuffleCost) {
+    if (MovedEntries.any() || BuildVectorCost >= ShuffleCost) {
       if (!Kept.all()) {
         SmallVector<const TreeEntry *> KeptEntries;
         SmallVector<unsigned> KeptPos(Entries.size());

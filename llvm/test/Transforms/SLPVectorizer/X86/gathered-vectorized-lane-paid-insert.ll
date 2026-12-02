@@ -10,13 +10,13 @@
 ; COST-NEXT: Pass:            slp-vectorizer
 ; COST-NEXT: Name:            StoresVectorized
 ; COST-NEXT: Function:        lane_and_constants
-; COST:        - Cost:            '-8'
+; COST:        - Cost:            '-7'
 
 define void @lane_and_constants(ptr noalias %a, ptr noalias %out) {
 ; CHECK-LABEL: define void @lane_and_constants(
 ; CHECK-SAME: ptr noalias [[A:%.*]], ptr noalias [[OUT:%.*]]) #[[ATTR0:[0-9]+]] {
 ; CHECK-NEXT:    [[TMP1:%.*]] = load <4 x float>, ptr [[A]], align 4
-; CHECK-NEXT:    [[TMP2:%.*]] = shufflevector <4 x float> <float poison, float 2.000000e+00, float 3.000000e+00, float 4.000000e+00>, <4 x float> [[TMP1]], <4 x i32> <i32 7, i32 1, i32 2, i32 3>
+; CHECK-NEXT:    [[TMP2:%.*]] = shufflevector <4 x float> [[TMP1]], <4 x float> <float poison, float 2.000000e+00, float 3.000000e+00, float 4.000000e+00>, <4 x i32> <i32 3, i32 5, i32 6, i32 7>
 ; CHECK-NEXT:    [[TMP3:%.*]] = fmul <4 x float> [[TMP1]], [[TMP2]]
 ; CHECK-NEXT:    store <4 x float> [[TMP3]], ptr [[OUT]], align 4
 ; CHECK-NEXT:    ret void

@@ -39,8 +39,9 @@ define dso_local void @j() local_unnamed_addr {
 ; X86-NEXT:    store float [[TMP15]], ptr @e, align 4
 ; X86-NEXT:    [[TMP16:%.*]] = extractelement <4 x float> [[TMP12]], i64 1
 ; X86-NEXT:    store float [[TMP16]], ptr @f, align 4
-; X86-NEXT:    [[TMP17:%.*]] = insertelement <4 x float> <float poison, float 1.000000e+00, float poison, float 1.000000e+00>, float [[CONV19]], i64 0
-; X86-NEXT:    [[TMP18:%.*]] = shufflevector <4 x float> [[TMP17]], <4 x float> [[TMP10]], <4 x i32> <i32 0, i32 1, i32 4, i32 3>
+; X86-NEXT:    [[TMP17:%.*]] = shufflevector <4 x float> [[TMP10]], <4 x float> <float poison, float 1.000000e+00, float poison, float 1.000000e+00>, <4 x i32> <i32 poison, i32 5, i32 0, i32 7>
+; X86-NEXT:    [[TMP21:%.*]] = insertelement <4 x float> poison, float [[CONV19]], i64 0
+; X86-NEXT:    [[TMP18:%.*]] = shufflevector <4 x float> [[TMP17]], <4 x float> [[TMP21]], <4 x i32> <i32 4, i32 1, i32 2, i32 3>
 ; X86-NEXT:    [[TMP19:%.*]] = fsub <4 x float> [[TMP12]], [[TMP18]]
 ; X86-NEXT:    [[TMP20:%.*]] = fptosi <4 x float> [[TMP19]] to <4 x i32>
 ; X86-NEXT:    store <4 x i32> [[TMP20]], ptr [[ARRAYIDX1]], align 4
@@ -71,9 +72,10 @@ define dso_local void @j() local_unnamed_addr {
 ; AARCH64-NEXT:    store float [[TMP13]], ptr @e, align 4
 ; AARCH64-NEXT:    [[TMP14:%.*]] = extractelement <4 x float> [[TMP10]], i64 1
 ; AARCH64-NEXT:    store float [[TMP14]], ptr @f, align 4
-; AARCH64-NEXT:    [[TMP15:%.*]] = insertelement <4 x float> <float poison, float 1.000000e+00, float poison, float 1.000000e+00>, float [[CONV19]], i64 0
 ; AARCH64-NEXT:    [[TMP16:%.*]] = shufflevector <2 x float> [[TMP7]], <2 x float> poison, <4 x i32> <i32 0, i32 1, i32 poison, i32 poison>
-; AARCH64-NEXT:    [[TMP17:%.*]] = shufflevector <4 x float> [[TMP15]], <4 x float> [[TMP16]], <4 x i32> <i32 0, i32 1, i32 5, i32 3>
+; AARCH64-NEXT:    [[TMP20:%.*]] = shufflevector <4 x float> [[TMP16]], <4 x float> <float poison, float 1.000000e+00, float poison, float 1.000000e+00>, <4 x i32> <i32 poison, i32 5, i32 1, i32 7>
+; AARCH64-NEXT:    [[TMP21:%.*]] = insertelement <4 x float> poison, float [[CONV19]], i64 0
+; AARCH64-NEXT:    [[TMP17:%.*]] = shufflevector <4 x float> [[TMP20]], <4 x float> [[TMP21]], <4 x i32> <i32 4, i32 1, i32 2, i32 3>
 ; AARCH64-NEXT:    [[TMP18:%.*]] = fsub <4 x float> [[TMP10]], [[TMP17]]
 ; AARCH64-NEXT:    [[TMP19:%.*]] = fptosi <4 x float> [[TMP18]] to <4 x i32>
 ; AARCH64-NEXT:    store <4 x i32> [[TMP19]], ptr [[ARRAYIDX1]], align 4

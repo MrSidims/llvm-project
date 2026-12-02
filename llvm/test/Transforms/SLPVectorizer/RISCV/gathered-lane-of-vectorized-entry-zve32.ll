@@ -6,12 +6,18 @@
 define void @swapped_lanes(ptr %p, ptr %q) {
 ; CHECK-LABEL: define void @swapped_lanes(
 ; CHECK-SAME: ptr [[P:%.*]], ptr [[Q:%.*]]) #[[ATTR0:[0-9]+]] {
-; CHECK-NEXT:    [[TMP1:%.*]] = load <2 x i16>, ptr [[P]], align 2
-; CHECK-NEXT:    [[TMP2:%.*]] = zext <2 x i16> [[TMP1]] to <2 x i64>
-; CHECK-NEXT:    [[TMP3:%.*]] = shufflevector <2 x i64> [[TMP2]], <2 x i64> poison, <2 x i32> <i32 1, i32 0>
-; CHECK-NEXT:    [[TMP4:%.*]] = shl <2 x i64> [[TMP2]], [[TMP3]]
-; CHECK-NEXT:    [[TMP5:%.*]] = trunc <2 x i64> [[TMP4]] to <2 x i16>
-; CHECK-NEXT:    store <2 x i16> [[TMP5]], ptr [[Q]], align 2
+; CHECK-NEXT:    [[P1:%.*]] = getelementptr inbounds i16, ptr [[P]], i64 1
+; CHECK-NEXT:    [[L0:%.*]] = load i16, ptr [[P]], align 2
+; CHECK-NEXT:    [[L1:%.*]] = load i16, ptr [[P1]], align 2
+; CHECK-NEXT:    [[E0:%.*]] = zext i16 [[L0]] to i64
+; CHECK-NEXT:    [[E1:%.*]] = zext i16 [[L1]] to i64
+; CHECK-NEXT:    [[S0:%.*]] = shl i64 [[E0]], [[E1]]
+; CHECK-NEXT:    [[S1:%.*]] = shl i64 [[E1]], [[E0]]
+; CHECK-NEXT:    [[T0:%.*]] = trunc i64 [[S0]] to i16
+; CHECK-NEXT:    [[T1:%.*]] = trunc i64 [[S1]] to i16
+; CHECK-NEXT:    [[Q1:%.*]] = getelementptr inbounds i16, ptr [[Q]], i64 1
+; CHECK-NEXT:    store i16 [[T0]], ptr [[Q]], align 2
+; CHECK-NEXT:    store i16 [[T1]], ptr [[Q1]], align 2
 ; CHECK-NEXT:    ret void
 ;
   %p1 = getelementptr inbounds i16, ptr %p, i64 1

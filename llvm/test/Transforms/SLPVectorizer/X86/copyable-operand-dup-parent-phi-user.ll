@@ -29,8 +29,8 @@ define void @k() {
 ; CHECK-NEXT:    [[M_1:%.*]] = phi float [ [[TMP22]], %[[IF_END9]] ], [ 0.000000e+00, %[[T]] ]
 ; CHECK-NEXT:    [[TMP12:%.*]] = phi <4 x float> [ [[TMP11]], %[[IF_END9]] ], [ [[TMP5]], %[[T]] ]
 ; CHECK-NEXT:    [[TMP13:%.*]] = extractelement <4 x float> [[TMP12]], i64 3
-; CHECK-NEXT:    [[TMP14:%.*]] = insertelement <4 x float> <float 0.000000e+00, float poison, float poison, float poison>, float [[M_1]], i64 1
-; CHECK-NEXT:    [[TMP15:%.*]] = shufflevector <4 x float> [[TMP14]], <4 x float> [[TMP12]], <4 x i32> <i32 0, i32 1, i32 5, i32 poison>
+; CHECK-NEXT:    [[TMP14:%.*]] = shufflevector <4 x float> [[TMP12]], <4 x float> <float 0.000000e+00, float poison, float poison, float poison>, <4 x i32> <i32 4, i32 poison, i32 1, i32 poison>
+; CHECK-NEXT:    [[TMP15:%.*]] = insertelement <4 x float> [[TMP14]], float [[M_1]], i64 1
 ; CHECK-NEXT:    [[TMP16:%.*]] = insertelement <4 x float> [[TMP15]], float [[L_2]], i64 3
 ; CHECK-NEXT:    br i1 false, label %[[V]], label %[[U:.*]]
 ; CHECK:       [[V]]:
