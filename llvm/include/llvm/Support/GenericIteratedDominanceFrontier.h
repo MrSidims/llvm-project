@@ -108,6 +108,10 @@ private:
   bool useLiveIn = false;
   const SmallPtrSetImpl<NodeTy *> *LiveInBlocks;
   const SmallPtrSetImpl<NodeTy *> *DefBlocks;
+  // A block is visited when its entry equals Epoch.
+  uint8_t Epoch = 0;
+  SmallVector<uint8_t, 32> VisitedPQ;
+  SmallVector<uint8_t, 32> VisitedWorklist;
 };
 
 //===----------------------------------------------------------------------===//
@@ -154,14 +158,22 @@ void IDFCalculatorBase<NodeTy, IsPostDom>::calculate(
     return GraphTraits<const NodeTy *>::getNumber(N->getBlock());
   };
 
+  if (++Epoch == 0) {
+    VisitedPQ.clear();
+    VisitedWorklist.clear();
+    Epoch = 1;
+  }
+  if (VisitedPQ.size() < NumNodes) {
+    VisitedPQ.resize(NumNodes);
+    VisitedWorklist.resize(NumNodes);
+  }
+
   SmallVector<DomTreeNodeBase<NodeTy> *, 32> Worklist;
-  SmallVector<bool, 32> VisitedPQ(NumNodes, false);
-  SmallVector<bool, 32> VisitedWorklist(NumNodes, false);
 
   for (NodeTy *BB : *DefBlocks)
     if (DomTreeNodeBase<NodeTy> *Node = DT.getNode(BB)) {
       PQ.push({Node, std::make_pair(Node->getLevel(), Number(Node))});
-      VisitedWorklist[Number(Node)] = true;
+      VisitedWorklist[Number(Node)] = Epoch;
     }
 
   while (!PQ.empty()) {
@@ -190,7 +202,7 @@ void IDFCalculatorBase<NodeTy, IsPostDom>::calculate(
         if (SuccLevel > RootLevel)
           return;
 
-        if (std::exchange(VisitedPQ[Number(SuccNode)], true))
+        if (std::exchange(VisitedPQ[Number(SuccNode)], Epoch) == Epoch)
           return;
 
         NodeTy *SuccBB = SuccNode->getBlock();
@@ -207,7 +219,7 @@ void IDFCalculatorBase<NodeTy, IsPostDom>::calculate(
         DoWork(Succ);
 
       for (auto DomChild : *Node) {
-        if (!std::exchange(VisitedWorklist[Number(DomChild)], true))
+        if (std::exchange(VisitedWorklist[Number(DomChild)], Epoch) != Epoch)
           Worklist.push_back(DomChild);
       }
     }

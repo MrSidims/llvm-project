@@ -765,6 +765,19 @@ TEST(DominatorTree, IDFBlockNumberOrderTest) {
 
                    SmallVector<BasicBlock *, 32> Expected = {BJ, Exit, CJ};
                    EXPECT_EQ(IDFBlocks, Expected);
+
+                   // Reuse the calculator more times than the epoch of its
+                   // visited sets can count.
+                   SmallPtrSet<BasicBlock *, 2> B1Only;
+                   B1Only.insert(B1);
+                   SmallVector<BasicBlock *, 32> ExpectedB1Only = {BJ, Exit};
+                   for (unsigned I = 0; I != 600; ++I) {
+                     bool Both = I % 2;
+                     IDF.setDefiningBlocks(Both ? DefBlocks : B1Only);
+                     IDFBlocks.clear();
+                     IDF.calculate(IDFBlocks);
+                     ASSERT_EQ(IDFBlocks, Both ? Expected : ExpectedB1Only);
+                   }
                  });
 }
 
