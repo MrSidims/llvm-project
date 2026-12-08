@@ -642,7 +642,7 @@ TEST(DominatorTree, DeletingEdgesIntroducesInfiniteLoop2) {
 //       (D)   (E)
 //
 // IDF for block B is {D, E}, and the order of blocks in this list is defined by
-// their 1) level in dom-tree and 2) DFSIn number if the level is the same.
+// their 1) level in dom-tree and 2) block number if the level is the same.
 //
 TEST(DominatorTree, IDFDeterminismTest) {
   StringRef ModuleString =
@@ -692,6 +692,80 @@ TEST(DominatorTree, IDFDeterminismTest) {
         EXPECT_TRUE(DT->getNode(IDFBlocks[0])->getDFSNumIn() <
                     DT->getNode(IDFBlocks[1])->getDFSNumIn());
       });
+}
+
+// Test case:
+//
+//            (entry)
+//            /     \
+//          (B)     (C)
+//          / \     / \
+//       (B1) (B2) (C1) (C2)
+//          \ /     \ /
+//          (BJ)    (CJ)
+//            \     /
+//            (Exit)
+//
+// The DFS visits B first and the layout puts C first.
+//
+TEST(DominatorTree, IDFBlockNumberOrderTest) {
+  StringRef ModuleString = "define void @f(i1 %x) {\n"
+                           "entry:\n"
+                           "  br i1 %x, label %b, label %c\n"
+                           "c:\n"
+                           "  br i1 %x, label %c1, label %c2\n"
+                           "c1:\n"
+                           "  br label %cj\n"
+                           "c2:\n"
+                           "  br label %cj\n"
+                           "cj:\n"
+                           "  br label %exit\n"
+                           "b:\n"
+                           "  br i1 %x, label %b1, label %b2\n"
+                           "b1:\n"
+                           "  br label %bj\n"
+                           "b2:\n"
+                           "  br label %bj\n"
+                           "bj:\n"
+                           "  br label %exit\n"
+                           "exit:\n"
+                           "  ret void\n"
+                           "}\n";
+
+  LLVMContext Context;
+  std::unique_ptr<Module> M = makeLLVMModule(Context, ModuleString);
+
+  runWithDomTree(*M, "f",
+                 [&](Function &F, DominatorTree *DT, PostDominatorTree *PDT) {
+                   Function::iterator FI = F.begin();
+                   ++FI;
+                   ++FI;
+                   BasicBlock *C1 = &*FI++;
+                   ++FI;
+                   BasicBlock *CJ = &*FI++;
+                   ++FI;
+                   BasicBlock *B1 = &*FI++;
+                   ++FI;
+                   BasicBlock *BJ = &*FI++;
+                   BasicBlock *Exit = &*FI++;
+
+                   DT->updateDFSNumbers();
+                   EXPECT_LT(DT->getNode(B1)->getDFSNumIn(),
+                             DT->getNode(C1)->getDFSNumIn());
+                   EXPECT_GT(B1->getNumber(), C1->getNumber());
+
+                   ForwardIDFCalculator IDF(*DT);
+                   SmallPtrSet<BasicBlock *, 2> DefBlocks;
+                   DefBlocks.insert(B1);
+                   DefBlocks.insert(C1);
+                   IDF.setDefiningBlocks(DefBlocks);
+
+                   SmallVector<BasicBlock *, 32> IDFBlocks;
+                   IDF.calculate(IDFBlocks);
+
+                   SmallVector<BasicBlock *, 32> Expected = {BJ, Exit, CJ};
+                   EXPECT_EQ(IDFBlocks, Expected);
+                 });
 }
 
 namespace {

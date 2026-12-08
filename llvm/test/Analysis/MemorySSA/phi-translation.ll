@@ -54,8 +54,8 @@ phi.3:
   br i1 %val3, label %phi.2, label %phi.1
 
 phi.2:
-; CHECK: 5 = MemoryPhi({if.then,2},{phi.3,3})
-; CHECK: 4 = MemoryDef(5)
+; CHECK: 6 = MemoryPhi({if.then,2},{phi.3,3})
+; CHECK: 4 = MemoryDef(6)
 ; CHECK-NEXT: store i8 4, ptr %local2
   store i8 4, ptr %local2
   br label %phi.1
@@ -63,10 +63,10 @@ phi.2:
 phi.1:
 ; Order matters here; phi.2 needs to come before phi.3, because that's the order
 ; they're visited in.
-; CHECK: 6 = MemoryPhi({phi.2,4},{phi.3,3})
+; CHECK: 5 = MemoryPhi({phi.2,4},{phi.3,3})
 ; NOLIMIT: MemoryUse(1)
 ; NOLIMIT-NEXT: load i8, ptr %local
-; LIMIT: MemoryUse(6)
+; LIMIT: MemoryUse(5)
 ; LIMIT-NEXT: load i8, ptr %local
   load i8, ptr %local
   ret void
@@ -97,15 +97,15 @@ b:
   br i1 %arg, label %c, label %d
 
 c:
-; CHECK: 6 = MemoryPhi({a,2},{b,3})
-; CHECK: 4 = MemoryDef(6)
+; CHECK: 7 = MemoryPhi({a,2},{b,3})
+; CHECK: 4 = MemoryDef(7)
 ; CHECK-NEXT: store i8 2, ptr %p2
   store i8 2, ptr %p2
   br label %e
 
 d:
-; CHECK: 7 = MemoryPhi({a,2},{b,3})
-; CHECK: 5 = MemoryDef(7)
+; CHECK: 8 = MemoryPhi({a,2},{b,3})
+; CHECK: 5 = MemoryDef(8)
 ; CHECK-NEXT: store i8 3, ptr %p2
   store i8 3, ptr %p2
   br label %e
@@ -114,7 +114,7 @@ e:
 ; 8 = MemoryPhi({c,4},{d,5})
 ; NOLIMIT: MemoryUse(1)
 ; NOLIMIT-NEXT: load i8, ptr %p1
-; LIMIT: MemoryUse(8)
+; LIMIT: MemoryUse(6)
 ; LIMIT-NEXT: load i8, ptr %p1
   load i8, ptr %p1
   ret void
